@@ -13,6 +13,7 @@
 /_ide_helper.php
 /Homestead.json
 /Homestead.yaml
+.node-version
 
 # Public directory (project-specific)
 /public/*
