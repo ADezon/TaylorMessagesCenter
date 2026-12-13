@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ConversationLanguage;
 use App\Enums\ConversationStatus;
 use App\Enums\MessageDirection;
 use App\Enums\MessageOrigin;
@@ -10,6 +11,7 @@ use App\Enums\UserRole;
 use App\Jobs\CheckUnassignedConversationTimeout;
 use App\Jobs\ProcessWhatsappWebhookEvent;
 use App\Jobs\SendOutOfHoursAutoReply;
+use App\Models\AutoReplyRule;
 use App\Models\BusinessHour;
 use App\Models\Contact;
 use App\Models\Conversation;
@@ -24,6 +26,7 @@ use App\Services\Dashboard\OperatorPresence;
 use App\Services\Messages\MessageService;
 use App\Services\WhatsApp\WhatsAppWebhookParser;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
@@ -292,7 +295,7 @@ test('returning customers are routed by presence, availability and opening hours
         BusinessHour::query()->update(['is_open' => false]);
     }
     $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create([
-        'title' => 'Sitges', 'busy_auto_reply_sent_at' => now(), 'out_of_hours_auto_reply_sent_at' => now(),
+        'title' => 'Sitges', 'busy_auto_reply_sent_at' => now(),
     ]);
     $thread = app(ConversationService::class)->resolveConversation($closed->contact, now()->setTimezone(Setting::businessTimezone())->setTime(12, 0));
     expect($thread->id)->toBe($closed->id)
@@ -332,3 +335,30 @@ test('first reply times are calculated separately for each period of one thread'
     $team = app(DashboardMetrics::class)->team($operator, true, 7);
     expect($team->firstWhere('id', $operator->id)['response'])->toBe(45);
 });
+
+test('outside-hours webhook selects the response using the profile and current text, never the phone prefix', function (?string $configured, ?string $detected, string $expected) {
+    Queue::fake();
+    BusinessHour::query()->update(['is_open' => false]);
+    config(['services.language_detector.url' => 'http://detector.test']);
+    Http::fake(['http://detector.test/detect' => Http::response(['language' => $detected])]);
+    $rule = AutoReplyRule::create(['key' => 'out_of_hours', 'message_body' => 'Closed', 'enabled' => true]);
+    $rule->saveTranslation(ConversationLanguage::Spanish, 'Cerrado');
+    $rule->saveTranslation(ConversationLanguage::French, 'Fermé');
+    $phone = '34600000092';
+    if ($configured !== null) {
+        Contact::factory()->create(['phone_number' => $phone, 'language' => $configured]);
+    }
+    $event = WhatsAppWebhookEvent::create([
+        'event_type' => 'message',
+        'payload_json' => json_encode(webhookPayloadForPhone($phone, 'wamid.autoreply', 'Bonjour'), JSON_THROW_ON_ERROR),
+    ]);
+    app()->call([new ProcessWhatsappWebhookEvent($event->id), 'handle']);
+    $job = Queue::pushed(SendOutOfHoursAutoReply::class)->sole();
+    app()->call([$job, 'handle']);
+    expect(Message::where('origin', MessageOrigin::System)->sole()->body)->toBe($expected);
+})->with([
+    [null, 'fr', 'Fermé'],
+    ['es', 'fr', 'Cerrado'],
+    [null, null, 'Closed'],
+    ['sv', 'es', 'Closed'],
+]);

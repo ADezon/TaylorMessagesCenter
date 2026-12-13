@@ -107,6 +107,7 @@ class ProcessWhatsappWebhookEvent implements ShouldQueue
                     $conversation = $conversationService->resolveConversation(
                         $contact,
                         $messageService->receivedAt($parsedMessage['timestamp']),
+                        $textLanguage,
                     );
 
                     $message = $messageService->createInboundMessage(

@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\ConversationLanguage;
 use App\Models\Conversation;
 use App\Services\AutoReplies\AutoReplyService;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -14,6 +15,9 @@ class SendOutOfHoursAutoReply implements ShouldQueue
     public function __construct(
         public int $conversationId,
         public int $periodNumber = 1,
+        public ?ConversationLanguage $language = null,
+        public ?int $closing = null,
+        public ?int $receivedAt = null,
     ) {
         $this->onQueue('whatsapp-outbound');
     }
@@ -26,6 +30,10 @@ class SendOutOfHoursAutoReply implements ShouldQueue
             return;
         }
 
-        $service->sendOutOfHoursReply($conversation);
+        if (isset($this->receivedAt) && $this->receivedAt <= now()->subHours(24)->timestamp) {
+            return;
+        }
+
+        $service->sendOutOfHoursReply($conversation, $this->language ?? null, $this->closing ?? null);
     }
 }

@@ -227,7 +227,6 @@ class ConversationAssignmentService
             'started_out_of_hours' => $outOfHours || ($keepOutOfHoursOrigin && $conversation->startedOutOfHours()),
             'out_of_hours' => $outOfHours,
             'busy_auto_reply_sent_at' => null,
-            'out_of_hours_auto_reply_sent_at' => null,
         ]);
 
         if ($assignee) {

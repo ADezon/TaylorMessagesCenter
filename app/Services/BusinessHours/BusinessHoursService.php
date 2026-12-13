@@ -29,6 +29,29 @@ class BusinessHoursService
         return $nowTime >= $opens && $nowTime < $closes;
     }
 
+    /** A Friday evening and the following weekend share the same closing time. */
+    public function lastClosingAt(CarbonInterface $at): ?CarbonInterface
+    {
+        $local = $at->copy()->setTimezone(Setting::businessTimezone());
+        $hours = BusinessHour::query()->where('is_open', true)
+            ->whereNotNull('opens_at')->whereNotNull('closes_at')
+            ->whereColumn('opens_at', '<', 'closes_at')
+            ->pluck('closes_at', 'weekday');
+
+        for ($offset = 0; $offset <= 7; $offset++) {
+            $day = $local->copy()->subDays($offset);
+            $time = $hours->get($day->dayOfWeekIso);
+            if ($time !== null) {
+                $closing = $day->setTimeFromTimeString($time);
+                if ($closing->lessThanOrEqualTo($local)) {
+                    return $closing;
+                }
+            }
+        }
+
+        return null;
+    }
+
     public function nextBusinessOpeningAfter(CarbonInterface $dateTime): CarbonInterface
     {
         $dateTime = $dateTime->copy()->setTimezone(Setting::businessTimezone());

@@ -32,19 +32,27 @@ class ConversationService
         private OperatorPresence $presence,
     ) {}
 
-    public function resolveConversation(Contact $contact, ?CarbonInterface $receivedAt = null): Conversation
-    {
-        return DB::transaction(function () use ($contact, $receivedAt) {
+    public function resolveConversation(
+        Contact $contact,
+        ?CarbonInterface $receivedAt = null,
+        ?ConversationLanguage $textLanguage = null,
+    ): Conversation {
+        return DB::transaction(function () use ($contact, $receivedAt, $textLanguage) {
             $contact = Contact::query()->lockForUpdate()->findOrFail($contact->id);
             $conversation = $contact->conversations()->lockForUpdate()->first();
 
+            $at = $receivedAt ?? now();
+            $isOpen = $this->businessHours->isOpenAt($at);
+            $replyLanguage = $textLanguage ?? ConversationLanguage::English;
+
             if ($conversation && ! $conversation->isClosed()) {
                 $conversation->update(['last_message_at' => now()]);
+                if (! $isOpen) {
+                    $this->scheduleOutsideHoursReply($conversation, $at, $replyLanguage);
+                }
 
                 return $conversation;
             }
-
-            $isOpen = $this->businessHours->isOpenAt($receivedAt ?? now());
 
             if ($conversation) {
                 $operator = $isOpen ? $this->availablePreviousOperator($conversation) : null;
@@ -65,18 +73,32 @@ class ConversationService
             NewIncomingConversation::dispatch($conversation);
 
             if (! $isOpen) {
-                if ($receivedAt === null || $receivedAt->greaterThan(now()->subHours(24))) {
-                    SendOutOfHoursAutoReply::dispatch($conversation->id, $conversation->period_number)->afterCommit();
-                }
+                $this->scheduleOutsideHoursReply($conversation, $at, $replyLanguage);
             } elseif (! $conversation->isAssigned()) {
                 $delay = $this->autoReply->getAutoReplyDelay();
-                CheckUnassignedConversationTimeout::dispatch($conversation->id, $conversation->period_number)
+                CheckUnassignedConversationTimeout::dispatch($conversation->id, $conversation->period_number, $replyLanguage)
                     ->delay(now()->addSeconds($delay))
                     ->afterCommit();
             }
 
             return $conversation;
         });
+    }
+
+    private function scheduleOutsideHoursReply(Conversation $conversation, CarbonInterface $at, ConversationLanguage $language): void
+    {
+        if ($at->lessThanOrEqualTo(now()->subHours(24))) {
+            return;
+        }
+
+        $closing = $this->businessHours->lastClosingAt($at)?->timestamp;
+        if ($conversation->alreadyRepliedSinceClosing($closing)) {
+            return;
+        }
+
+        SendOutOfHoursAutoReply::dispatch(
+            $conversation->id, $conversation->period_number, $language, $closing, $at->timestamp,
+        )->afterCommit();
     }
 
     private function availablePreviousOperator(Conversation $conversation): ?User

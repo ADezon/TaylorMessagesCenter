@@ -191,6 +191,12 @@ class Conversation extends Model
         return $this->status === ConversationStatus::Closed;
     }
 
+    public function alreadyRepliedSinceClosing(?int $closing): bool
+    {
+        return $this->out_of_hours_auto_reply_sent_at !== null
+            && ($closing === null || $this->out_of_hours_auto_reply_sent_at->timestamp >= $closing);
+    }
+
     public function startedOutOfHours(): bool
     {
         return $this->started_out_of_hours || $this->out_of_hours;

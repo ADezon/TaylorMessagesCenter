@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\ConversationLanguage;
 use App\Enums\ConversationStatus;
 use App\Models\Conversation;
 use App\Services\AutoReplies\AutoReplyService;
@@ -15,6 +16,7 @@ class CheckUnassignedConversationTimeout implements ShouldQueue
     public function __construct(
         public int $conversationId,
         public int $periodNumber = 1,
+        public ?ConversationLanguage $language = null,
     ) {
         $this->onQueue('default');
     }
@@ -35,6 +37,6 @@ class CheckUnassignedConversationTimeout implements ShouldQueue
             return;
         }
 
-        SendBusyOperatorsAutoReply::dispatch($this->conversationId, $conversation->period_number);
+        SendBusyOperatorsAutoReply::dispatch($this->conversationId, $conversation->period_number, $this->language ?? null);
     }
 }

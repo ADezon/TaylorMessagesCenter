@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\ConversationLanguage;
 use App\Models\Conversation;
 use App\Services\AutoReplies\AutoReplyService;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -14,6 +15,7 @@ class SendBusyOperatorsAutoReply implements ShouldQueue
     public function __construct(
         public int $conversationId,
         public int $periodNumber = 1,
+        public ?ConversationLanguage $language = null,
     ) {
         $this->onQueue('whatsapp-outbound');
     }
@@ -30,6 +32,6 @@ class SendBusyOperatorsAutoReply implements ShouldQueue
             return;
         }
 
-        $service->sendBusyOperatorsReply($conversation);
+        $service->sendBusyOperatorsReply($conversation, $this->language ?? null);
     }
 }

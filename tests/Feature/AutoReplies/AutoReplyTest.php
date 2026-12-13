@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ConversationLanguage;
 use App\Enums\ConversationStatus;
 use App\Enums\MessageDirection;
 use App\Enums\MessageOrigin;
@@ -157,3 +158,47 @@ test('a reopened chat ignores delayed automatic replies from its previous period
     Http::assertNothingSent();
     expect($chat->messages()->sole()->error_code)->toBe('period_ended');
 });
+
+test('an assigned chat receives just one automatic reply during an entire weekend', function () {
+    BusinessHour::query()->update(['opens_at' => '09:00', 'closes_at' => '18:00']);
+    BusinessHour::whereIn('weekday', [6, 7])->update(['is_open' => false]);
+    $operator = User::factory()->create();
+    $chat = Conversation::factory()->active()->for($operator, 'assignedOperator')->create();
+    $service = app(ConversationService::class);
+    $this->travelTo(now()->parse('2026-12-11 19:00:00', 'Europe/Madrid')->utc());
+    $service->resolveConversation($chat->contact);
+    $job = Bus::dispatched(SendOutOfHoursAutoReply::class)->sole();
+    app()->call([$job, 'handle']);
+    app()->call([$job, 'handle']);
+
+    $this->travelTo(now()->parse('2026-12-12 12:00:00', 'Europe/Madrid')->utc());
+    $service->resolveConversation($chat->contact);
+    app(ConversationAssignmentService::class)->close($chat, $operator);
+    $service->resolveConversation($chat->contact);
+    Bus::assertDispatchedTimes(SendOutOfHoursAutoReply::class, 1);
+    expect($chat->messages()->count())->toBe(1);
+
+    $this->travelTo(now()->parse('2026-12-14 18:00:00', 'Europe/Madrid')->utc());
+    $service->resolveConversation($chat->contact);
+    $next = Bus::dispatched(SendOutOfHoursAutoReply::class)->last();
+    app()->call([$next, 'handle']);
+    expect($chat->messages()->count())->toBe(2);
+});
+
+test('busy replies use the configured language or the triggering text and fall back to English', function (?string $configured, ?string $detected, string $expected) {
+    $this->travelTo(now()->startOfDay()->addHours(12));
+    $rule = AutoReplyRule::where('key', 'operators_busy')->sole();
+    $rule->update(['message_body' => 'Please wait.']);
+    $rule->saveTranslation(ConversationLanguage::French, 'Un instant.');
+    $contact = Contact::factory()->create(['language' => $configured]);
+    $service = app(AutoReplyService::class);
+    $chat = app(ConversationService::class)->resolveConversation($contact, now(), ConversationLanguage::tryFrom($detected ?? ''));
+    Bus::dispatched(CheckUnassignedConversationTimeout::class)->sole()->handle($service);
+    Bus::dispatched(SendBusyOperatorsAutoReply::class)->sole()->handle($service);
+    expect($chat->messages()->sole()->body)->toBe($expected);
+})->with([
+    ['fr', 'es', 'Un instant.'],
+    [null, 'fr', 'Un instant.'],
+    ['de', 'fr', 'Please wait.'],
+    [null, null, 'Please wait.'],
+]);
