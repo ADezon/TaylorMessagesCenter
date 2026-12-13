@@ -2,7 +2,7 @@
     <section>
         <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">How To Request Deletion</h2>
         <p class="mt-2">
-            To request deletion of personal information processed by Taylor WhatsApp Dashboard, send an email to <a class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" href="mailto:privacy@mindyourgap.com">privacy@mindyourgap.com</a> with the subject line "Data Deletion Request".
+            To request deletion of personal information processed by Taylor WhatsApp Dashboard, send an email to <a class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" href="mailto:twemkt@taylorwimpey.es">twemkt@taylorwimpey.es</a> with the subject line "Data Deletion Request".
         </p>
     </section>
 

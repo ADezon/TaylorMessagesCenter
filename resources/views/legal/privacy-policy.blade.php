@@ -47,7 +47,7 @@
     <section>
         <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Contact</h2>
         <p class="mt-2">
-            For privacy questions, contact the application operator at <a class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" href="mailto:privacy@mindyourgap.com">privacy@mindyourgap.com</a>.
+            For privacy questions, contact the application operator at <a class="font-medium text-indigo-600 hover:underline dark:text-indigo-400" href="mailto:twemkt@taylorwimpey.es">twemkt@taylorwimpey.es</a>.
         </p>
     </section>
 </x-legal.layout>
