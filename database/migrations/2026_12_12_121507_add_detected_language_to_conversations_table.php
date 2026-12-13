@@ -1,0 +1,23 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('conversations', function (Blueprint $table): void {
+            $table->string('detected_language', 2)->nullable();
+            $table->string('detected_language_source', 6)->nullable();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('conversations', function (Blueprint $table): void {
+            $table->dropColumn(['detected_language', 'detected_language_source']);
+        });
+    }
+};
