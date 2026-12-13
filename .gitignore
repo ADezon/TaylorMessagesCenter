@@ -15,7 +15,8 @@
 /Homestead.yaml
 
 # Public directory (project-specific)
-/public/
+/public/*
+!/public/favicon-taylor-wimpey.ico
 
 # Editors
 /.cursor/
