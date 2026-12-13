@@ -180,3 +180,21 @@ test('an expired WhatsApp chat accepts a template and records a rejection from M
     expect($message->fresh()->status)->toBe(MessageStatus::Failed);
     expect($message->fresh()->error_code)->toBe('400');
 });
+
+test('sending an outbound template reuses a closed thread and protects its history', function () {
+    Queue::fake();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $other = User::factory()->withRole(UserRole::Operator)->create();
+    $chat = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create(['title' => 'Sitges']);
+    $template = ConversationStarterTemplate::where('name', 'general_info')->where('language', 'en')->sole();
+
+    Livewire::actingAs($other)->test(StartConversation::class, ['contact' => $chat->contact])
+        ->assertDontSee('Enviar plantilla')->set('templateId', $template->id)->call('sendTemplate')->assertForbidden();
+
+    Livewire::actingAs($operator)->test(StartConversation::class, ['contact' => $chat->contact])
+        ->set('templateId', $template->id)->call('sendTemplate')->assertRedirect(route('conversations.show', $chat));
+
+    expect($chat->contact->conversations()->sole()->title)->toBe('Sitges')
+        ->and($chat->fresh()->status)->toBe(ConversationStatus::Assigned)
+        ->and($chat->messages()->sole()->type)->toBe(MessageType::Template);
+});

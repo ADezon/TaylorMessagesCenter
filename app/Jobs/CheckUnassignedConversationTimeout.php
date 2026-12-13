@@ -14,6 +14,7 @@ class CheckUnassignedConversationTimeout implements ShouldQueue
 
     public function __construct(
         public int $conversationId,
+        public int $periodNumber = 1,
     ) {
         $this->onQueue('default');
     }
@@ -22,7 +23,7 @@ class CheckUnassignedConversationTimeout implements ShouldQueue
     {
         $conversation = Conversation::find($this->conversationId);
 
-        if (! $conversation) {
+        if (! $conversation || $conversation->period_number !== ($this->periodNumber ?? 1) || $conversation->isClosed()) {
             return;
         }
 
@@ -34,10 +35,6 @@ class CheckUnassignedConversationTimeout implements ShouldQueue
             return;
         }
 
-        if ($conversation->isClosed()) {
-            return;
-        }
-
-        SendBusyOperatorsAutoReply::dispatch($this->conversationId);
+        SendBusyOperatorsAutoReply::dispatch($this->conversationId, $conversation->period_number);
     }
 }

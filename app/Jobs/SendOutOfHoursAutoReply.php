@@ -13,6 +13,7 @@ class SendOutOfHoursAutoReply implements ShouldQueue
 
     public function __construct(
         public int $conversationId,
+        public int $periodNumber = 1,
     ) {
         $this->onQueue('whatsapp-outbound');
     }
@@ -21,7 +22,7 @@ class SendOutOfHoursAutoReply implements ShouldQueue
     {
         $conversation = Conversation::find($this->conversationId);
 
-        if (! $conversation) {
+        if (! $conversation || $conversation->period_number !== ($this->periodNumber ?? 1) || $conversation->isClosed()) {
             return;
         }
 

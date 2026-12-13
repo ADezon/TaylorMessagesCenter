@@ -25,7 +25,9 @@
         <env name="CACHE_STORE" value="array"/>
         <env name="DB_CONNECTION" value="mysql"/>
         <env name="DB_DATABASE" value="TAYLOR_WHATSAPP_TESTING"/>
+        <env name="LANGUAGE_DETECTOR_URL" value="" force="true"/>
         <env name="MAIL_MAILER" value="array"/>
+        <env name="WHATSAPP_GRAPH_API_VERSION" value="v22.0" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

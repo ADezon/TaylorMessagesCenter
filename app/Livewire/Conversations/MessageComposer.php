@@ -2,18 +2,23 @@
 
 namespace App\Livewire\Conversations;
 
+use App\Enums\MessageType;
 use App\Models\Conversation;
 use App\Models\ConversationStarterTemplate;
 use App\Services\Conversations\ConversationReopeningService;
 use App\Services\WhatsApp\WhatsAppMessageSender;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\WithFileUploads;
 
 class MessageComposer extends Component
 {
     use AuthorizesRequests;
+    use WithFileUploads;
 
     public Conversation $conversation;
 
@@ -21,7 +26,9 @@ class MessageComposer extends Component
 
     public ?int $templateId = null;
 
-    public function sendMessage(): void
+    public ?TemporaryUploadedFile $attachment = null;
+
+    public function sendMessage(WhatsAppMessageSender $sender): void
     {
         $this->authorize('reply', $this->conversation);
 
@@ -33,17 +40,18 @@ class MessageComposer extends Component
             ]);
         }
 
-        $this->validate([
-            'body' => ['required', 'string', 'max:4096'],
-        ]);
+        $body = trim($this->body);
+        $operatorId = auth()->user()->id;
 
-        app(WhatsAppMessageSender::class)->queueOutboundMessage(
-            $this->conversation,
-            trim($this->body),
-            auth()->user()->id,
-        );
+        if ($this->attachment === null) {
+            $this->validate(['body' => ['required', 'string', 'max:4096']]);
+            $sender->queueOutboundMessage($this->conversation, $body, $operatorId);
+        } else {
+            $this->sendAttachment($sender, $this->attachment, $body, $operatorId);
+        }
 
-        $this->body = '';
+        $this->reset('body', 'attachment');
+        $this->resetValidation(['body', 'attachment']);
 
         $this->dispatch('message-sent');
     }
@@ -90,12 +98,55 @@ class MessageComposer extends Component
 
         return view('livewire.conversations.message-composer', [
             'windowIsOpen' => $windowIsOpen,
+            'attachmentMimeTypes' => implode(',', array_keys(WhatsAppMessageSender::ATTACHMENT_TYPES)),
+            'attachmentLimit' => min(WhatsAppMessageSender::MAX_ATTACHMENT_KILOBYTES * 1024, UploadedFile::getMaxFilesize()),
             'showReopening' => $showReopening,
             'reopening' => $reopening,
             'templates' => $windowIsOpen || $showReopening
                 ? collect()
                 : ConversationStarterTemplate::orderBy('name')->orderBy('language')->get(),
         ]);
+    }
+
+    private function sendAttachment(
+        WhatsAppMessageSender $sender,
+        TemporaryUploadedFile $attachment,
+        string $body,
+        int $operatorId,
+    ): void {
+        if ($attachment->getSize() === 0) {
+            throw ValidationException::withMessages([
+                'attachment' => 'El archivo está vacío.',
+            ]);
+        }
+
+        $mimeType = $attachment->getMimeType();
+        $type = WhatsAppMessageSender::ATTACHMENT_TYPES[$mimeType] ?? null;
+
+        if ($type === null) {
+            throw ValidationException::withMessages([
+                'attachment' => 'WhatsApp no admite este formato de archivo.',
+            ]);
+        }
+
+        $maxKilobytes = $type === MessageType::Image ? 5 * 1024 : WhatsAppMessageSender::MAX_ATTACHMENT_KILOBYTES;
+        $this->validate(
+            ['attachment' => ['required', 'file', 'max:'.$maxKilobytes]],
+            ['attachment.max' => 'El archivo supera el límite de tamaño para este formato.'],
+        );
+
+        if ($type === MessageType::Audio && $body !== '') {
+            throw ValidationException::withMessages([
+                'body' => 'Envía el texto en un mensaje separado. WhatsApp no admite texto junto al audio.',
+            ]);
+        }
+
+        $this->validate(
+            ['body' => ['string', 'max:1024']],
+            ['body.max' => 'El texto que acompaña al archivo admite hasta 1024 caracteres.'],
+        );
+
+        $sender->queueOutboundAttachment($this->conversation, $attachment, $type, $body, $operatorId);
     }
 
     private function windowIsOpen(): bool

@@ -2,10 +2,14 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Enums\MessageType;
+use App\Models\Attachment;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 use UnexpectedValueException;
 
 class WhatsAppClient
@@ -39,6 +43,51 @@ class WhatsAppClient
                 'preview_url' => false,
                 'body' => $body,
             ],
+        ]);
+    }
+
+    public function uploadMedia(Attachment $attachment): Response
+    {
+        $phoneNumberId = config('services.whatsapp.phone_number_id');
+        $stream = Storage::disk($attachment->disk)->readStream($attachment->path);
+
+        if (! is_resource($stream)) {
+            throw new RuntimeException('Could not read the outbound WhatsApp attachment.');
+        }
+
+        try {
+            return $this->request('media_upload')->timeout(35)
+                ->attach('file', $stream, $attachment->original_filename, ['Content-Type' => $attachment->mime_type])
+                ->post($this->graphUrl()."/{$phoneNumberId}/media", [
+                    'messaging_product' => 'whatsapp',
+                    'type' => $attachment->mime_type,
+                ]);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+    }
+
+    public function sendMedia(string $to, MessageType $type, string $mediaId, ?string $caption, ?string $filename): Response
+    {
+        $phoneNumberId = config('services.whatsapp.phone_number_id');
+        $media = ['id' => $mediaId];
+
+        if ($caption !== null && $type !== MessageType::Audio) {
+            $media['caption'] = $caption;
+        }
+
+        if ($type === MessageType::Document && $filename !== null) {
+            $media['filename'] = $filename;
+        }
+
+        return $this->request('send_media')->post($this->graphUrl()."/{$phoneNumberId}/messages", [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => ltrim($to, '+'),
+            'type' => $type->value,
+            $type->value => $media,
         ]);
     }
 

@@ -190,14 +190,14 @@ class DashboardMetrics
     public function myUnanswered(User $user): Builder
     {
         $conversations = Conversation::query()->notClosed()->forOperator($user->id);
-        $inbounds = $this->incoming()->whereIn('conversation_id', (clone $conversations)->select('conversations.id'))
+        $inbounds = $this->incoming()->whereNull('conversation_period_id')->whereIn('conversation_id', (clone $conversations)->select('conversations.id'))
             ->selectRaw('conversation_id, MAX(id) AS latest_id')->groupBy('conversation_id');
 
         return $conversations
             ->joinSub($inbounds, 'last_incoming', 'last_incoming.conversation_id', '=', 'conversations.id')
             ->join('messages as incoming', 'incoming.id', '=', 'last_incoming.latest_id')
             ->whereNotExists(
-                $this->outgoing()->selectRaw('1')->whereColumn('messages.conversation_id', 'conversations.id')
+                $this->outgoing()->whereNull('conversation_period_id')->selectRaw('1')->whereColumn('messages.conversation_id', 'conversations.id')
                     ->where(function (Builder $query): void {
                         $query->whereColumn('messages.sent_at', '>', 'incoming.created_at')
                             ->orWhere(fn (Builder $tie) => $tie->whereColumn('messages.sent_at', '=', 'incoming.created_at')
@@ -211,7 +211,7 @@ class DashboardMetrics
 
     public function recent(User $user, string $language): Collection
     {
-        return $this->incoming()
+        return $this->incoming()->whereNull('conversation_period_id')
             ->whereHas('conversation', function (Builder $query) use ($user, $language): void {
                 $query->notClosed()
                     ->where(fn (Builder $visible) => $visible->forOperator($user->id)
@@ -250,11 +250,18 @@ class DashboardMetrics
     {
         $start = $this->today()->subDays($days - 1)->utc();
         $replies = $this->outgoing()->where('sent_at', '>=', $start)
-            ->selectRaw('conversation_id, MIN(sent_at) AS first_reply')->groupBy('conversation_id');
+            ->selectRaw('conversation_id, conversation_period_id, MIN(sent_at) AS first_reply')
+            ->groupBy('conversation_id', 'conversation_period_id');
 
-        return Conversation::query()->where('started_at', '>=', $start)->whereNotNull('assigned_operator_id')
-            ->joinSub($replies, 'first_replies', 'first_replies.conversation_id', '=', 'conversations.id')
-            ->whereColumn('first_replies.first_reply', '>=', 'conversations.started_at')
+        $current = DB::table('conversations')->selectRaw('id AS conversation_id, NULL AS period_id, started_at, assigned_operator_id');
+        $periods = DB::table('conversation_periods')->selectRaw('conversation_id, id AS period_id, started_at, assigned_operator_id')
+            ->unionAll($current);
+
+        return DB::query()->fromSub($periods, 'periods')->where('started_at', '>=', $start)->whereNotNull('assigned_operator_id')
+            ->joinSub($replies, 'first_replies', fn ($join) => $join
+                ->on('first_replies.conversation_id', '=', 'periods.conversation_id')
+                ->on('first_replies.conversation_period_id', '<=>', 'periods.period_id'))
+            ->whereColumn('first_replies.first_reply', '>=', 'periods.started_at')
             ->selectRaw('assigned_operator_id, AVG(TIMESTAMPDIFF(SECOND, started_at, first_reply)) AS seconds')
             ->groupBy('assigned_operator_id')->pluck('seconds', 'assigned_operator_id');
     }

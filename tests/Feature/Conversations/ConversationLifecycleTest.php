@@ -5,17 +5,26 @@ use App\Enums\MessageDirection;
 use App\Enums\MessageOrigin;
 use App\Enums\MessageStatus;
 use App\Enums\MessageType;
+use App\Enums\OperatorStatus;
+use App\Enums\UserRole;
+use App\Jobs\CheckUnassignedConversationTimeout;
 use App\Jobs\ProcessWhatsappWebhookEvent;
+use App\Jobs\SendOutOfHoursAutoReply;
 use App\Models\BusinessHour;
 use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\Setting;
+use App\Models\User;
 use App\Models\WhatsAppWebhookEvent;
+use App\Services\Conversations\ConversationAssignmentService;
 use App\Services\Conversations\ConversationService;
+use App\Services\Dashboard\DashboardMetrics;
+use App\Services\Dashboard\OperatorPresence;
 use App\Services\Messages\MessageService;
 use App\Services\WhatsApp\WhatsAppWebhookParser;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     // Seed 24/7 business hours so conversation lifecycle tests work at any time
@@ -165,9 +174,9 @@ test('new message to same contact goes to existing open conversation', function 
     expect($message->conversation_id)->toBe($conversation->id);
 });
 
-test('message to closed conversation creates a new conversation', function () {
+test('message to closed conversation reuses its thread', function () {
     $contact = Contact::factory()->create(['phone_number' => '34600000005']);
-    Conversation::factory()->closed()->create(['contact_id' => $contact->id]);
+    $closed = Conversation::factory()->closed()->create(['contact_id' => $contact->id]);
 
     $event = WhatsAppWebhookEvent::create([
         'event_type' => 'message',
@@ -180,7 +189,9 @@ test('message to closed conversation creates a new conversation', function () {
         app(MessageService::class),
     );
 
-    expect(Conversation::where('contact_id', $contact->id)->count())->toBe(2);
+    expect($contact->conversations()->sole()->id)->toBe($closed->id);
+    expect($closed->messages()->sole()->body)->toBe('Reabriendo');
+    $this->assertDatabaseHas('conversation_periods', ['conversation_id' => $closed->id]);
     expect(Conversation::where('contact_id', $contact->id)->where('status', '!=', ConversationStatus::Closed->value)->exists())->toBeTrue();
 });
 
@@ -268,4 +279,56 @@ test('an inbound message during opening hours moves an unassigned out-of-hours c
     expect($conversation->fresh()->status)->toBe(ConversationStatus::Pending);
     expect($conversation->fresh()->out_of_hours)->toBeFalse();
     expect($conversation->messages()->where('whatsapp_message_id', 'wamid.return-during-hours')->exists())->toBeTrue();
+});
+
+test('returning customers are routed by presence, availability and opening hours', function (bool $online, OperatorStatus $availability, bool $open, ConversationStatus $expected) {
+    Queue::fake();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $operator->operatorStatus()->updateOrCreate([], ['status' => $availability]);
+    if ($online) {
+        app(OperatorPresence::class)->report($operator->id, 'session', 'tab', true);
+    }
+    if (! $open) {
+        BusinessHour::query()->update(['is_open' => false]);
+    }
+    $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create([
+        'title' => 'Sitges', 'busy_auto_reply_sent_at' => now(), 'out_of_hours_auto_reply_sent_at' => now(),
+    ]);
+    $thread = app(ConversationService::class)->resolveConversation($closed->contact, now()->setTimezone(Setting::businessTimezone())->setTime(12, 0));
+    expect($thread->id)->toBe($closed->id)
+        ->and($thread->title)->toBe('Sitges')
+        ->and($thread->status)->toBe($expected)
+        ->and($thread->closed_at)->toBeNull()
+        ->and($thread->busy_auto_reply_sent_at)->toBeNull()
+        ->and($thread->out_of_hours_auto_reply_sent_at)->toBeNull()
+        ->and($thread->assigned_operator_id)->toBe($expected === ConversationStatus::Assigned ? $operator->id : null);
+
+    if ($expected === ConversationStatus::Assigned) {
+        expect($thread->assignments()->sole()->operator_id)->toBe($operator->id);
+        Queue::assertNotPushed(CheckUnassignedConversationTimeout::class);
+    } elseif ($open) {
+        Queue::assertPushed(CheckUnassignedConversationTimeout::class, fn ($job) => $job->periodNumber === 2);
+    } else {
+        Queue::assertPushed(SendOutOfHoursAutoReply::class);
+    }
+})->with([
+    'available' => [true, OperatorStatus::Available, true, ConversationStatus::Assigned],
+    'away' => [true, OperatorStatus::Away, true, ConversationStatus::Pending],
+    'busy' => [true, OperatorStatus::Busy, true, ConversationStatus::Pending],
+    'offline' => [false, OperatorStatus::Available, true, ConversationStatus::Pending],
+    'outside hours' => [true, OperatorStatus::Available, false, ConversationStatus::OutOfHours],
+]);
+
+test('first reply times are calculated separately for each period of one thread', function () {
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $thread = Conversation::factory()->active()->for($operator, 'assignedOperator')->create(['started_at' => now()->subMinutes(5)]);
+    $reply = Message::factory()->outbound()->for($thread, 'conversation')->state(['contact_id' => $thread->contact_id, 'operator_id' => $operator->id]);
+    $reply->create(['sent_at' => now()->subMinutes(4)]);
+    $assignments = app(ConversationAssignmentService::class);
+    $assignments->close($thread, $operator);
+    $assignments->reopenClosed($thread, $operator);
+    $reply->create(['sent_at' => now()->addSeconds(30)]);
+
+    $team = app(DashboardMetrics::class)->team($operator, true, 7);
+    expect($team->firstWhere('id', $operator->id)['response'])->toBe(45);
 });

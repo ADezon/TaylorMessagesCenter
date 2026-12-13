@@ -46,6 +46,11 @@ class ConversationPolicy
         return ! $conversation->isClosed() && $conversation->assigned_operator_id === $user->id;
     }
 
+    public function editTitle(User $user, Conversation $conversation): bool
+    {
+        return $user->isAdmin() || $user->isSupervisor() || $conversation->assigned_operator_id === $user->id;
+    }
+
     public function editTags(User $user, Conversation $conversation): bool
     {
         return $this->markLanguage($user, $conversation);
@@ -90,14 +95,6 @@ class ConversationPolicy
 
     public function release(User $user, Conversation $conversation): bool
     {
-        if ($conversation->isClosed()) {
-            return false;
-        }
-
-        if ($user->isAdmin() || $user->isSupervisor()) {
-            return true;
-        }
-
-        return $conversation->assigned_operator_id === $user->id;
+        return ! $conversation->isClosed() && $conversation->assigned_operator_id === $user->id;
     }
 }

@@ -132,7 +132,7 @@ class ContactInbox extends Component
 
         if ($this->viewingId) {
             $viewingContact = Contact::query()
-                ->with('conversations.assignedOperator', 'conversations.latestMessage')
+                ->with('conversations.assignedOperator')
                 ->findOrFail($this->viewingId);
             $this->authorize('view', $viewingContact);
         }

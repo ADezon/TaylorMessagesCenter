@@ -72,7 +72,7 @@ class ProcessWhatsappWebhookEvent implements ShouldQueue
 
                 $from = $parsedMessage['from'];
                 $contact = $this->findContact($from);
-                $manualLanguage = $contact?->openConversations()->first(['manual_language'])?->manual_language;
+                $manualLanguage = $contact?->conversations()->first(['manual_language'])?->manual_language;
                 $textLanguage = $manualLanguage === null ? $languageDetector->detect($parsedMessage['body']) : null;
                 $prefixLanguage = $languageDetector->fromPhonePrefix($from);
 

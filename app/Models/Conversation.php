@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @property ConversationLanguage|null $manual_language
@@ -35,8 +36,12 @@ class Conversation extends Model
         conversations.detected_language
     )';
 
+    protected $attributes = ['period_number' => 1];
+
     protected $fillable = [
         'contact_id',
+        'title',
+        'period_number',
         'assigned_operator_id',
         'status',
         'manual_language',
@@ -75,6 +80,23 @@ class Conversation extends Model
             'busy_auto_reply_sent_at' => 'datetime',
             'out_of_hours_auto_reply_sent_at' => 'datetime',
         ];
+    }
+
+    public function resolveRouteBinding($value, $field = null): ?self
+    {
+        $conversation = parent::resolveRouteBinding($value, $field);
+        if ($conversation || ($field ?? $this->getRouteKeyName()) !== 'id' || ! ctype_digit((string) $value)) {
+            return $conversation;
+        }
+
+        return self::find(DB::table('conversation_periods')->where('legacy_conversation_id', $value)->value('conversation_id'));
+    }
+
+    public function displayTitle(): string
+    {
+        $name = $this->contact?->display_name ?: ($this->contact?->profile_name ?: $this->contact?->phone_number ?? 'Contacto');
+
+        return $this->title === null ? $name : $name.': '.$this->title;
     }
 
     /** @return BelongsTo<Contact, $this> */

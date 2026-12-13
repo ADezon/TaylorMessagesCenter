@@ -1,3 +1,4 @@
+import { chatAttachments } from './chat-attachments';
 import chatEmojis from './chat-emojis';
 
 const normalizeSearch = (text) => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
@@ -12,7 +13,8 @@ const emojiGroups = Object.entries(chatEmojis).map(([label, entries]) => ({
 }));
 
 document.addEventListener('alpine:init', () => {
-    window.Alpine.data('chatEmojiPicker', () => ({
+    window.Alpine.data('chatMessageComposer', () => ({
+        ...chatAttachments(),
         emojiPickerOpen: false,
         emojiQuery: '',
         emojiLimitReached: false,
@@ -46,6 +48,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         insertEmoji(symbol) {
+            if (this.sending) {
+                return;
+            }
+
             const message = this.$refs.message;
             const { selectionStart, selectionEnd, maxLength, value } = message;
 

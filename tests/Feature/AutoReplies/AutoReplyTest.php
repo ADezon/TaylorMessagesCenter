@@ -4,6 +4,7 @@ use App\Enums\ConversationStatus;
 use App\Enums\MessageDirection;
 use App\Enums\MessageOrigin;
 use App\Enums\MessageStatus;
+use App\Enums\UserRole;
 use App\Jobs\CheckUnassignedConversationTimeout;
 use App\Jobs\SendBusyOperatorsAutoReply;
 use App\Jobs\SendOutOfHoursAutoReply;
@@ -14,8 +15,11 @@ use App\Models\Contact;
 use App\Models\Conversation;
 use App\Models\User;
 use App\Services\AutoReplies\AutoReplyService;
+use App\Services\Conversations\ConversationAssignmentService;
 use App\Services\Conversations\ConversationService;
+use App\Services\WhatsApp\WhatsAppClient;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
     Bus::fake();
@@ -133,4 +137,23 @@ test('outside-hours replies and pending timeouts wait for the conversation commi
         SendOutOfHoursAutoReply::class,
         fn (SendOutOfHoursAutoReply $job): bool => $job->conversationId === $outsideHours->id && $job->afterCommit === true,
     );
+});
+
+test('a reopened chat ignores delayed automatic replies from its previous period', function () {
+    Http::fake();
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
+    $chat = Conversation::factory()->pending()->create();
+    $service = app(AutoReplyService::class);
+    $message = $service->sendBusyOperatorsReply($chat);
+    $assignments = app(ConversationAssignmentService::class);
+    $assignments->close($chat, $admin);
+    $assignments->reopenClosed($chat, $admin);
+    (new CheckUnassignedConversationTimeout($chat->id))->handle($service);
+    (new SendBusyOperatorsAutoReply($chat->id))->handle($service);
+    (new SendOutOfHoursAutoReply($chat->id))->handle($service);
+    (new SendWhatsappMessage($message->id))->handle(app(WhatsAppClient::class));
+
+    Bus::assertNotDispatched(SendBusyOperatorsAutoReply::class);
+    Http::assertNothingSent();
+    expect($chat->messages()->sole()->error_code)->toBe('period_ended');
 });

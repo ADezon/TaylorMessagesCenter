@@ -19,6 +19,7 @@ use App\Models\Tag;
 use App\Models\User;
 use App\Services\Conversations\ConversationAssignmentService;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 
@@ -159,19 +160,71 @@ test('operator cannot reopen another operators closed conversation', function ()
     expect($conversation->assignments()->exists())->toBeFalse();
 });
 
-test('reopening a closed chat reports when the contact already has an open chat', function () {
+test('admin can open the active conversation using a legacy closed chat link', function () {
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $open = Conversation::factory()->active()->for($operator, 'assignedOperator')->create(['title' => 'Ático de Sitges']);
+    DB::table('conversation_periods')->insert(['conversation_id' => $open->id, 'legacy_conversation_id' => 999999]);
+
+    $this->actingAs($admin)->get(route('conversations.show', 999999))->assertOk()
+        ->assertSee('Ático de Sitges')->assertDontSee('Reabrir conversación')->assertDontSee('Liberar');
+});
+
+test('admin sees the active conversation after an operator reopens it without sending a message', function () {
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
     $operator = User::factory()->withRole(UserRole::Operator)->create();
     $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create();
-    $open = Conversation::factory()->pending()->create(['contact_id' => $closed->contact_id]);
+    $link = 'href="'.route('conversations.show', $closed).'"';
+    $inbox = Livewire::actingAs($admin)->test(ConversationInbox::class)
+        ->call('setFilter', 'closed')->assertSeeHtml($link);
 
-    Livewire::actingAs($operator)->test(ConversationChat::class, ['conversation' => $closed])
-        ->call('reopenClosedConversation')
-        ->assertHasErrors('reopenClosed')
-        ->assertSee('Este contacto ya tiene una conversación abierta.')
-        ->assertNotDispatched('chat-reopened');
+    app(ConversationAssignmentService::class)->reopenClosed($closed, $operator);
 
-    expect($closed->fresh()->status)->toBe(ConversationStatus::Closed);
-    expect($closed->contact->openConversations()->sole()->id)->toBe($open->id);
+    $inbox->dispatch('echo-private:conversations,ConversationUpdated', ['conversation_id' => $closed->id])
+        ->assertDontSeeHtml($link)->call('setFilter', 'in_progress')->assertSeeHtml($link)
+        ->assertSee($operator->name);
+
+    Livewire::actingAs($operator)->test(ConversationInbox::class)
+        ->assertSeeHtml($link)->call('setFilter', 'in_progress')->assertSet('filter', 'mine')
+        ->call('setFilter', 'closed')->assertDontSeeHtml($link);
+});
+
+test('admin chat refreshes when the operator reopens the same conversation', function () {
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create();
+    $chat = Livewire::actingAs($admin)->test(ConversationChat::class, ['conversation' => $closed])
+        ->assertSeeHtml('wire:click="reopenClosedConversation"');
+    app(ConversationAssignmentService::class)->reopenClosed($closed, $operator);
+
+    $chat->dispatch('echo-private:conversations,ConversationUpdated', ['conversation_id' => $closed->id])
+        ->assertDontSeeHtml('wire:click="reopenClosedConversation"')
+        ->assertSeeHtml('wire:click="closeConversation"');
+});
+
+test('a stale reopen click on an already reopened chat leaves its assignment intact', function () {
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create();
+    $chat = Livewire::actingAs($admin)->test(ConversationChat::class, ['conversation' => $closed]);
+    app(ConversationAssignmentService::class)->reopenClosed($closed, $operator);
+
+    $chat->call('reopenClosedConversation')
+        ->assertHasNoErrors()
+        ->assertDontSeeHtml('wire:click="reopenClosedConversation"');
+
+    expect($closed->assignments()->sole()->operator_id)->toBe($operator->id);
+});
+
+test('reopening a closed chat does not expose an active chat assigned to another operator', function () {
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $otherOperator = User::factory()->withRole(UserRole::Operator)->create();
+    $closed = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create();
+    $chat = Livewire::actingAs($operator)->test(ConversationChat::class, ['conversation' => $closed]);
+    $closed->update(['status' => ConversationStatus::Active, 'assigned_operator_id' => $otherOperator->id, 'closed_at' => null]);
+
+    $chat->call('reopenClosedConversation')->assertForbidden();
+    expect($closed->fresh()->assigned_operator_id)->toBe($otherOperator->id);
 });
 
 test('supervisor can return an unassigned closed chat to the pending queue', function () {
@@ -207,20 +260,36 @@ test('operator can take a pending conversation from chat', function () {
     expect($conversation->status)->toBe(ConversationStatus::Assigned);
 });
 
-test('operator can release a conversation from chat', function () {
-    $operator = User::factory()->withRole(UserRole::Operator)->create();
-    $conversation = Conversation::factory()->create([
-        'assigned_operator_id' => $operator->id,
-    ]);
+test('assigned users can release their own open conversations', function (UserRole $role) {
+    $assignedUser = User::factory()->withRole($role)->create();
+    $conversation = Conversation::factory()->active()->for($assignedUser, 'assignedOperator')->create();
 
-    Livewire::actingAs($operator)
-        ->test('conversations.conversation-chat', ['conversation' => $conversation])
-        ->call('releaseConversation');
+    Livewire::actingAs($assignedUser)->test(ConversationChat::class, ['conversation' => $conversation])
+        ->assertSeeHtml('wire:click="releaseConversation"')
+        ->call('releaseConversation')
+        ->assertHasNoErrors();
 
     $conversation->refresh();
     expect($conversation->assigned_operator_id)->toBeNull();
     expect($conversation->status)->toBe(ConversationStatus::Pending);
-});
+})->with([UserRole::Operator, UserRole::Admin, UserRole::Supervisor]);
+
+test('staff can view a conversation assigned to another operator but cannot release it', function (UserRole $role) {
+    $viewer = User::factory()->withRole($role)->create();
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $conversation = Conversation::factory()->active()->for($operator, 'assignedOperator')->create();
+
+    $this->actingAs($viewer)->get(route('conversations.show', $conversation))
+        ->assertOk()
+        ->assertSee('Ficha del contacto')
+        ->assertDontSeeHtml('wire:click="releaseConversation"');
+
+    Livewire::actingAs($viewer)->test(ConversationChat::class, ['conversation' => $conversation])
+        ->call('releaseConversation')
+        ->assertForbidden();
+
+    expect($conversation->fresh()->assigned_operator_id)->toBe($operator->id);
+})->with([UserRole::Admin, UserRole::Supervisor]);
 
 test('pending chat only shows actions the operator can perform', function () {
     $operator = User::factory()->withRole(UserRole::Operator)->create();
@@ -486,4 +555,32 @@ test('chat rejects an unsupported language code', function () {
         ->assertHasErrors('language');
 
     expect($conversation->fresh()->manual_language)->toBeNull();
+});
+
+test('authorized users can set, find and clear the internal title', function (UserRole $role) {
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $user = $role === UserRole::Operator ? $operator : User::factory()->withRole($role)->create();
+    $chat = Conversation::factory()->closed()->for($operator, 'assignedOperator')->create();
+    $chat->contact->update(['display_name' => 'Alex']);
+
+    $component = Livewire::actingAs($user)->test(ConversationChat::class, ['conversation' => $chat])
+        ->call('editTitle')->set('titleDraft', str_repeat('a', 101))->call('saveTitle')->assertHasErrors('titleDraft')
+        ->set('titleDraft', '  Interesado en Sitges  ')->call('saveTitle')->assertHasNoErrors()
+        ->assertSee('Alex: Interesado en Sitges')->assertDispatched('conversation-changed');
+
+    Livewire::test(ConversationInbox::class)->call('setFilter', 'closed')->set('search', 'Sitges')
+        ->assertSee('Alex: Interesado en Sitges')->set('search', 'Madrid')->assertDontSee('Interesado en Sitges');
+
+    $component->call('reopenClosedConversation')->assertSee('Alex: Interesado en Sitges')
+        ->assertSee('Conversación reabierta por '.$user->name)
+        ->call('editTitle')->set('titleDraft', '')->call('saveTitle')->assertHasNoErrors();
+    expect($chat->fresh()->title)->toBeNull()->and($chat->contact->fresh()->display_name)->toBe('Alex');
+})->with([UserRole::Operator, UserRole::Admin, UserRole::Supervisor]);
+
+test('operators cannot edit titles on unassigned conversations', function () {
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $conversation = Conversation::factory()->pending()->create();
+    Livewire::actingAs($operator)->test(ConversationChat::class, ['conversation' => $conversation])
+        ->assertDontSeeHtml('wire:click="editTitle"')->set('titleDraft', 'Sitges')->call('saveTitle')->assertForbidden();
+    expect($conversation->fresh()->title)->toBeNull();
 });

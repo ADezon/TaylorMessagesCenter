@@ -7,6 +7,7 @@ use App\Models\Conversation;
 use App\Models\ConversationAssignment;
 use App\Models\User;
 use App\Services\Conversations\ConversationAssignmentService;
+use Illuminate\Auth\Access\AuthorizationException;
 
 beforeEach(function () {
     $this->assignmentService = app(ConversationAssignmentService::class);
@@ -82,7 +83,7 @@ test('operator cannot release a conversation not assigned to them', function () 
 
     $this->assignmentService->take($operatorA, $conversation->id);
 
-    $this->expectException(ConversationAlreadyAssignedException::class);
+    $this->expectException(AuthorizationException::class);
 
     $this->assignmentService->release($operatorB, $conversation->id);
 });
@@ -137,6 +138,6 @@ test('a stale release cannot reopen a closed conversation', function () {
     $this->assignmentService->close($assigned, $operator);
 
     expect(fn () => $this->assignmentService->release($operator, $assigned))
-        ->toThrow(ConversationAlreadyAssignedException::class);
+        ->toThrow(AuthorizationException::class);
     expect($conversation->fresh()->status)->toBe(ConversationStatus::Closed);
 });

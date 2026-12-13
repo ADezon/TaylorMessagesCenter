@@ -13,7 +13,7 @@ new class extends \Livewire\Component
 >
     <div class="flex-1 min-w-0">
         <p class="text-sm font-medium text-gray-900 truncate">
-            {{ $conversation->contact?->display_name ?? $conversation->contact?->phone_number }}
+            {{ $conversation->displayTitle() }}
         </p>
         <p class="text-xs text-gray-500 truncate">
             {{ \Illuminate\Support\Str::limit($conversation->messages()->latest()->first()?->body ?? '', 50) }}

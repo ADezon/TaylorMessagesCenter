@@ -4,7 +4,7 @@ Plataforma monolítica Laravel para atención comercial vía WhatsApp Business C
 
 ## Requisitos del sistema
 
-- PHP 8.4+
+- PHP 8.6 para desarrollo y producción
 - MySQL 8.0+
 - Redis 7+
 - Node.js 22+ y npm
@@ -50,14 +50,14 @@ php artisan reverb:start &
 | Componente | Tecnología | Versión |
 |---|---|---|
 | Backend | Laravel | 13.x |
-| Lenguaje | PHP | 8.4 |
+| Lenguaje | PHP | 8.6 |
 | Base de datos | MySQL | 8.0 |
 | Caché / Colas | Redis | 7+ |
 | WebSockets | Laravel Reverb | 1.x |
 | Colas asíncronas | Laravel Horizon | 5.x |
 | Frontend | Livewire + Alpine.js + Tailwind CSS | 4.x / 4.x |
 | Auth | Laravel Fortify + Passkeys | 1.x |
-| Testing | Pest | 4.x |
+| Pruebas | Pest / PHPUnit | 5.x / 13.x |
 
 ## Variables de entorno
 
@@ -106,6 +106,13 @@ WHATSAPP_GRAPH_API_VERSION=v22.0
 ```
 
 ## Procesos en producción
+
+Instala las dependencias del lock en el servidor con PHP 8.6 y comprueba la versión y las extensiones de PHP disponibles en ese entorno.
+
+```bash
+composer install --no-dev --optimize-autoloader --no-interaction
+composer check-platform-reqs --no-dev
+```
 
 Supervisor gestiona Horizon y Reverb. Horizon inicia los workers de cola.
 
@@ -362,7 +369,9 @@ La idempotencia se garantiza mediante las columnas `out_of_hours_auto_reply_sent
 | Limpieza de webhook events | Semanal | Elimina payloads procesados de hace >30 días |
 | Limpieza de invitaciones expiradas | Diaria | Elimina team invitations caducadas |
 
-## Testing
+## Pruebas
+
+Ejecuta la suite con PHP 8.6 y las extensiones PDO para MySQL y SQLite. En Ubuntu con PHP 8.6 instalado desde el PPA de Ondřej Surý, el paquete `php8.6-sqlite3` habilita el controlador SQLite. Las pruebas de integración usan la base de datos MySQL `TAYLOR_WHATSAPP_TESTING` definida en `phpunit.xml`. Mantén esa base separada de los datos de la aplicación porque la suite ejecuta migraciones sobre ella.
 
 ```bash
 # Ejecutar todos los tests
@@ -374,8 +383,6 @@ php artisan test --filter=MvpAcceptanceTest
 # Formatear código
 vendor/bin/pint --dirty --format agent
 ```
-
-204 tests, 437 assertions cubriendo todo el ciclo de vida del MVP.
 
 ## Estructura del proyecto
 

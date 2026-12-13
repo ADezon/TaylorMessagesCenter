@@ -79,6 +79,7 @@ class ConversationInbox extends Component
 
         $query = $this->conversationsFor($this->filter)
             ->with('contact', 'latestMessage', 'tags')
+            ->when($this->filter === 'in_progress', fn (Builder $query) => $query->with('assignedOperator'))
             ->withCount('unreadMessages')
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $pattern = '%'.$search.'%';
@@ -88,6 +89,7 @@ class ConversationInbox extends Component
                         ->whereLike('display_name', $pattern)
                         ->orWhereLike('profile_name', $pattern)
                         ->orWhereLike('phone_number', $pattern))
+                        ->orWhereLike('title', $pattern)
                         ->orWhereHas('latestMessage', fn (Builder $message) => $message->whereLike('body', $pattern));
                 });
             })
@@ -99,6 +101,12 @@ class ConversationInbox extends Component
             'conversations' => $this->filter === 'closed' ? $query->simplePaginate(25) : $query->get(),
             'selectedConversation' => $selected && auth()->user()->can('view', $selected) ? $selected : null,
         ]);
+    }
+
+    #[Computed]
+    public function canViewInProgress(): bool
+    {
+        return auth()->user()->isAdmin() || auth()->user()->isSupervisor();
     }
 
     #[Computed]
@@ -177,7 +185,7 @@ class ConversationInbox extends Component
 
     public function setFilter(string $filter): void
     {
-        if (in_array($filter, ['pending', 'mine', 'out_of_hours', 'closed'], true)) {
+        if (($filter === 'in_progress' && $this->canViewInProgress) || in_array($filter, ['pending', 'mine', 'out_of_hours', 'closed'], true)) {
             $this->filter = $filter;
         }
     }
@@ -187,6 +195,7 @@ class ConversationInbox extends Component
         return match (true) {
             $conversation->isClosed() => 'closed',
             $conversation->assigned_operator_id === auth()->id() => 'mine',
+            $conversation->isAssigned() && $this->canViewInProgress => 'in_progress',
             $conversation->out_of_hours && $this->canViewOutOfHours() => 'out_of_hours',
             default => 'pending',
         };
@@ -199,6 +208,9 @@ class ConversationInbox extends Component
         $user = auth()->user();
 
         return match ($filter) {
+            'in_progress' => $this->canViewInProgress
+                ? $query->notClosed()->whereNotNull('assigned_operator_id')
+                : $query->whereRaw('1 = 0'),
             'mine' => $query->forOperator($user->id)->notClosed(),
             'closed' => $query->where('status', ConversationStatus::Closed)
                 ->when(! $user->isAdmin() && ! $user->isSupervisor(), fn (Builder $query) => $query->forOperator($user->id)),

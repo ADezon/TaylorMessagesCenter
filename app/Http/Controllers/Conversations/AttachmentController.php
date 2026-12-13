@@ -17,7 +17,9 @@ class AttachmentController
             abort(404);
         }
 
-        return Storage::disk($attachment->disk)->download($attachment->path, headers: [
+        $filename = $attachment->message->isOutbound() ? $attachment->original_filename : null;
+
+        return Storage::disk($attachment->disk)->download($attachment->path, $filename, headers: [
             'X-Content-Type-Options' => 'nosniff',
         ]);
     }

@@ -192,19 +192,15 @@
                     </div>
                 </div>
 
-                @if ($viewingContact->conversations->isNotEmpty())
-                    <div>
-                        <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">Conversaciones recientes</p>
-                        <div class="space-y-2">
-                            @foreach ($viewingContact->conversations->sortByDesc('last_message_at')->take(5) as $conversation)
-                                <div class="flex items-center justify-between text-sm border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-2">
-                                    <span class="text-zinc-800 dark:text-zinc-200">{{ $conversation->status->label() }}</span>
-                                    <span class="text-zinc-500 dark:text-zinc-400">
-                                        {{ $conversation->assignedOperator?->name ?? 'Sin asignar' }} · {{ $conversation->last_message_at?->diffForHumans() ?? '—' }}
-                                    </span>
-                                </div>
-                            @endforeach
-                        </div>
+                @if ($conversation = $viewingContact->conversations->first())
+                    <div class="space-y-1 rounded-lg border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700">
+                        @can('view', $conversation)
+                            <a class="block truncate font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                href="{{ route('conversations.show', $conversation) }}" wire:navigate>{{ $conversation->title ?? 'Ver conversación' }}</a>
+                        @endcan
+                        <p class="text-zinc-500 dark:text-zinc-400">
+                            {{ $conversation->status->label() }} · {{ $conversation->assignedOperator?->name ?? 'Sin asignar' }} · {{ $conversation->last_message_at?->diffForHumans() ?? '—' }}
+                        </p>
                     </div>
                 @endif
 

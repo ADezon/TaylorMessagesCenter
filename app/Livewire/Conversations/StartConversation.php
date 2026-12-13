@@ -55,7 +55,8 @@ class StartConversation extends Component
     {
         $this->authorize('view', $this->contact);
 
-        $chatUnavailable = $this->contact->openConversations()->exists();
+        $conversation = $this->contact->conversations()->first();
+        $chatUnavailable = $conversation && auth()->user()->cannot('reopenClosed', $conversation);
 
         return view('livewire.conversations.start-conversation', [
             'chatUnavailable' => $chatUnavailable,

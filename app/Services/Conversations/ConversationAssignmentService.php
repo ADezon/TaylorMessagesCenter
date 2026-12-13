@@ -55,13 +55,7 @@ class ConversationAssignmentService
         return DB::transaction(function () use ($operator, $conversationId): Conversation {
             $conversation = $this->lockConversation($conversationId);
 
-            if ($conversation->isClosed()) {
-                throw new ConversationAlreadyAssignedException('Cannot release a closed conversation.');
-            }
-
-            if ($conversation->assigned_operator_id !== $operator->id) {
-                throw new ConversationAlreadyAssignedException('You cannot release a conversation that is not assigned to you.');
-            }
+            Gate::forUser($operator)->authorize('release', $conversation);
 
             $conversation->update([
                 'assigned_operator_id' => null,
@@ -157,48 +151,92 @@ class ConversationAssignmentService
         });
     }
 
+    public function setTitle(User $operator, Conversation $conversation, string $title): void
+    {
+        DB::transaction(function () use ($operator, $conversation, $title): void {
+            $conversation = $this->lockConversation($conversation);
+            Gate::forUser($operator)->authorize('editTitle', $conversation);
+
+            $title = trim($title);
+            $conversation->update(['title' => $title === '' ? null : $title]);
+            if ($conversation->wasChanged('title')) {
+                ConversationUpdated::dispatch($conversation->id);
+            }
+        });
+    }
+
     public function reopenClosed(Conversation $conversation, User $operator): Conversation
     {
         return DB::transaction(function () use ($conversation, $operator): Conversation {
-            $contact = $conversation->contact()->lockForUpdate()->firstOrFail();
+            $conversation->contact()->lockForUpdate()->firstOrFail();
             $conversation = $this->lockConversation($conversation);
-            Gate::forUser($operator)->authorize('reopenClosed', $conversation);
+            $gate = Gate::forUser($operator);
 
-            if ($contact->openConversations()->lockForUpdate()->first(['id']) !== null) {
-                throw ValidationException::withMessages([
-                    'reopenClosed' => 'Este contacto ya tiene una conversación abierta.',
-                ]);
+            if (! $conversation->isClosed()) {
+                $gate->authorize('view', $conversation);
+
+                return $conversation;
             }
 
-            $reopenedAt = now();
-
-            if ($conversation->isAssigned()) {
-                $conversation->assignments()
-                    ->whereNull('released_at')
-                    ->whereNull('closed_at')
-                    ->update(['closed_at' => $conversation->closed_at ?? $reopenedAt]);
-
-                $conversation->assignments()->create([
-                    'operator_id' => $conversation->assigned_operator_id,
-                    'assigned_by' => $operator->id,
-                    'assigned_at' => $reopenedAt,
-                ]);
-            }
-
-            $conversation->update([
-                'status' => $conversation->isAssigned() ? ConversationStatus::Assigned : ConversationStatus::Pending,
-                'assigned_at' => $conversation->isAssigned() ? $reopenedAt : null,
-                'closed_at' => null,
-                'closed_by' => null,
-                'reopened_at' => $reopenedAt,
-                'started_out_of_hours' => $conversation->startedOutOfHours(),
-                'out_of_hours' => false,
-            ]);
-
+            $gate->authorize('reopenClosed', $conversation);
+            $this->startPeriod($conversation, $conversation->assignedOperator, $operator, keepOutOfHoursOrigin: true);
             ConversationUpdated::dispatch($conversation->id);
 
             return $conversation;
         }, attempts: 3);
+    }
+
+    /** The caller holds the contact and conversation locks for the entire transition. */
+    public function startPeriod(
+        Conversation $conversation,
+        ?User $assignee,
+        ?User $reopenedBy = null,
+        bool $outOfHours = false,
+        bool $keepOutOfHoursOrigin = false,
+    ): void {
+        if (! $conversation->isClosed()) {
+            throw new \LogicException('Only a closed conversation can start a new period.');
+        }
+
+        $now = now();
+        $period = DB::table('conversation_periods')->insertGetId([
+            'conversation_id' => $conversation->id,
+            'started_at' => $conversation->started_at,
+            'assigned_operator_id' => $conversation->assigned_operator_id,
+            'closed_at' => $conversation->closed_at,
+            'closed_by' => $conversation->closed_by,
+            'reopened_at' => $now,
+            'reopened_by' => $reopenedBy?->id,
+        ]);
+
+        DB::table('messages')->where('conversation_id', $conversation->id)
+            ->whereNull('conversation_period_id')->update(['conversation_period_id' => $period]);
+        $conversation->assignments()->whereNull('released_at')->whereNull('closed_at')
+            ->update(['closed_at' => $conversation->closed_at ?? $now]);
+
+        $conversation->update([
+            'period_number' => $conversation->period_number + 1,
+            'status' => $assignee ? ConversationStatus::Assigned : ($outOfHours ? ConversationStatus::OutOfHours : ConversationStatus::Pending),
+            'assigned_operator_id' => $assignee?->id,
+            'assigned_at' => $assignee ? $now : null,
+            'started_at' => $now,
+            'first_response_at' => null,
+            'closed_at' => null,
+            'closed_by' => null,
+            'reopened_at' => $now,
+            'started_out_of_hours' => $outOfHours || ($keepOutOfHoursOrigin && $conversation->startedOutOfHours()),
+            'out_of_hours' => $outOfHours,
+            'busy_auto_reply_sent_at' => null,
+            'out_of_hours_auto_reply_sent_at' => null,
+        ]);
+
+        if ($assignee) {
+            $conversation->assignments()->create([
+                'operator_id' => $assignee->id,
+                'assigned_by' => $reopenedBy?->id,
+                'assigned_at' => $now,
+            ]);
+        }
     }
 
     private function lockConversation(int|Conversation $conversation): Conversation

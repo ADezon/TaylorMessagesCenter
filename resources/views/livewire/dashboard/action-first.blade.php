@@ -42,7 +42,7 @@
                     <li class="flex items-start gap-3 py-3" wire:key="recent-message-{{ $message->id }}">
                         <div class="min-w-0 flex-1">
                             <div class="flex flex-wrap items-center gap-1.5">
-                                <p class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">{{ $message->conversation->contact?->display_name ?: $message->conversation->contact?->phone_number }}</p>
+                                <p class="text-sm font-semibold text-zinc-950 dark:text-zinc-100">{{ $message->conversation->displayTitle() }}</p>
                                 @if ($language = $message->conversation->language())
                                     <span class="rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[11px] text-blue-700 dark:text-blue-300">
                                         {{ $language->label() }}
@@ -99,7 +99,7 @@
                         <a class="block rounded-sm outline-offset-2 hover:text-blue-700 dark:hover:text-blue-300"
                             href="{{ route('conversations.show', $conversation) }}" wire:navigate>
                             <span class="flex items-baseline justify-between gap-2">
-                                <span class="min-w-0 truncate text-sm font-semibold text-zinc-900 dark:text-zinc-200">{{ $conversation->contact?->display_name ?: $conversation->contact?->phone_number }}</span>
+                                <span class="min-w-0 truncate text-sm font-semibold text-zinc-900 dark:text-zinc-200">{{ $conversation->displayTitle() }}</span>
                                 <span class="shrink-0 text-xs text-zinc-600 dark:text-zinc-400">{{ $message?->created_at?->locale('es')->diffForHumans() }}</span>
                             </span>
                             <span class="block truncate text-xs text-zinc-600 dark:text-zinc-400">{{ $message?->body ?: 'Mensaje entrante' }}</span>

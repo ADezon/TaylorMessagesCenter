@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\MessageOrigin;
 use App\Enums\MessageStatus;
 use App\Enums\MessageType;
 use App\Events\MessageFailed;
@@ -41,6 +42,12 @@ class SendWhatsappMessage implements ShouldQueue
         }
 
         try {
+            if ($message->origin === MessageOrigin::System && $message->conversation_period_id !== null) {
+                $this->markFailed($message, 'period_ended', 'El chat se reabrió antes del envío automático.');
+
+                return;
+            }
+
             if ($message->type === MessageType::Template) {
                 if ($message->whatsapp_template_name === null || $message->whatsapp_template_language === null) {
                     $this->markFailed($message, 'invalid_template', 'No se ha guardado el nombre o idioma de la plantilla.');
@@ -60,8 +67,34 @@ class SendWhatsappMessage implements ShouldQueue
                     $message->whatsapp_template_language,
                     $message->whatsapp_template_parameters ?? [],
                 );
-            } else {
+            } elseif ($message->type === MessageType::Text) {
                 $response = $client->sendMessage($message->contact->phone_number, $message->body ?? '');
+            } else {
+                $attachment = $message->attachment;
+
+                if ($attachment === null) {
+                    $this->markFailed($message, 'missing_attachment', 'No se encontró el archivo adjunto.');
+
+                    return;
+                }
+
+                $mediaId = $client->uploadMedia($attachment)->throw()->json('id');
+
+                if (! is_string($mediaId) || $mediaId === '') {
+                    $this->markFailed($message, 'invalid_media', 'WhatsApp no devolvió el identificador del archivo.');
+
+                    return;
+                }
+
+                $attachment->update(['whatsapp_media_id' => $mediaId]);
+                $message->whatsapp_media_id = $mediaId;
+                $response = $client->sendMedia(
+                    $message->contact->phone_number,
+                    $message->type,
+                    $mediaId,
+                    $message->body,
+                    $attachment->original_filename,
+                );
             }
 
             if ($response->successful()) {
@@ -88,7 +121,8 @@ class SendWhatsappMessage implements ShouldQueue
     {
         $conversation = $message->conversation;
 
-        return $conversation->isClosed()
+        return $message->conversation_period_id !== null
+            || $conversation->isClosed()
             || $conversation->latestIncomingMessage?->id !== $message->reopening_for_message_id
             || $conversation->serviceWindowEndsAt()?->isFuture() === true;
     }

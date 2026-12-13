@@ -5,6 +5,8 @@ namespace App\Services\Conversations;
 use App\Enums\ConversationLanguage;
 use App\Enums\ConversationLanguageSource;
 use App\Enums\ConversationStatus;
+use App\Enums\OperatorStatus;
+use App\Events\ConversationUpdated;
 use App\Events\NewIncomingConversation;
 use App\Jobs\CheckUnassignedConversationTimeout;
 use App\Jobs\SendOutOfHoursAutoReply;
@@ -14,9 +16,11 @@ use App\Models\ConversationStarterTemplate;
 use App\Models\User;
 use App\Services\AutoReplies\AutoReplyService;
 use App\Services\BusinessHours\BusinessHoursService;
+use App\Services\Dashboard\OperatorPresence;
 use App\Services\WhatsApp\WhatsAppMessageSender;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class ConversationService
 {
@@ -25,41 +29,48 @@ class ConversationService
         private AutoReplyService $autoReply,
         private ConversationAssignmentService $assignments,
         private WhatsAppMessageSender $sender,
+        private OperatorPresence $presence,
     ) {}
 
     public function resolveConversation(Contact $contact, ?CarbonInterface $receivedAt = null): Conversation
     {
         return DB::transaction(function () use ($contact, $receivedAt) {
             $contact = Contact::query()->lockForUpdate()->findOrFail($contact->id);
-            $openConversation = $contact->openConversations()->lockForUpdate()->first();
+            $conversation = $contact->conversations()->lockForUpdate()->first();
 
-            if ($openConversation) {
-                $openConversation->update(['last_message_at' => now()]);
+            if ($conversation && ! $conversation->isClosed()) {
+                $conversation->update(['last_message_at' => now()]);
 
-                return $openConversation;
+                return $conversation;
             }
 
             $isOpen = $this->businessHours->isOpenAt($receivedAt ?? now());
 
-            $conversation = Conversation::create([
-                'contact_id' => $contact->id,
-                'status' => $isOpen ? ConversationStatus::Pending : ConversationStatus::OutOfHours,
-                'source' => 'whatsapp',
-                'started_at' => now(),
-                'last_message_at' => now(),
-                'out_of_hours' => ! $isOpen,
-                'started_out_of_hours' => ! $isOpen,
-            ]);
+            if ($conversation) {
+                $operator = $isOpen ? $this->availablePreviousOperator($conversation) : null;
+                $this->assignments->startPeriod($conversation, $operator, outOfHours: ! $isOpen);
+                $conversation->update(['last_message_at' => now()]);
+                ConversationUpdated::dispatch($conversation->id);
+            } else {
+                $conversation = $contact->conversations()->create([
+                    'status' => $isOpen ? ConversationStatus::Pending : ConversationStatus::OutOfHours,
+                    'source' => 'whatsapp',
+                    'started_at' => now(),
+                    'last_message_at' => now(),
+                    'out_of_hours' => ! $isOpen,
+                    'started_out_of_hours' => ! $isOpen,
+                ]);
+            }
 
             NewIncomingConversation::dispatch($conversation);
 
             if (! $isOpen) {
                 if ($receivedAt === null || $receivedAt->greaterThan(now()->subHours(24))) {
-                    SendOutOfHoursAutoReply::dispatch($conversation->id)->afterCommit();
+                    SendOutOfHoursAutoReply::dispatch($conversation->id, $conversation->period_number)->afterCommit();
                 }
-            } else {
+            } elseif (! $conversation->isAssigned()) {
                 $delay = $this->autoReply->getAutoReplyDelay();
-                CheckUnassignedConversationTimeout::dispatch($conversation->id)
+                CheckUnassignedConversationTimeout::dispatch($conversation->id, $conversation->period_number)
                     ->delay(now()->addSeconds($delay))
                     ->afterCommit();
             }
@@ -68,26 +79,46 @@ class ConversationService
         });
     }
 
+    private function availablePreviousOperator(Conversation $conversation): ?User
+    {
+        $id = $conversation->assigned_operator_id ?? $conversation->assignments()->latest('id')->value('operator_id');
+        if (! $id || ! $this->presence->forUsers([$id])[$id]['active']) {
+            return null;
+        }
+
+        $user = User::with('operatorStatus')->find($id);
+
+        return $user?->isOperator() && $user->operatorStatus?->status === OperatorStatus::Available ? $user : null;
+    }
+
     public function startOutboundConversation(Contact $contact, User $operator, ?int $templateId): Conversation
     {
         return DB::transaction(function () use ($contact, $operator, $templateId): Conversation {
             $contact = Contact::query()->lockForUpdate()->findOrFail($contact->id);
-            $existing = $contact->openConversations()->lockForUpdate()->first();
+            $conversation = $contact->conversations()->lockForUpdate()->first();
 
-            if ($existing !== null) {
-                return $existing;
+            if ($conversation && ! $conversation->isClosed()) {
+                return $conversation;
             }
 
+            if ($conversation) {
+                Gate::forUser($operator)->authorize('reopenClosed', $conversation);
+            }
             $template = ConversationStarterTemplate::forSending($templateId);
 
-            $conversation = $contact->conversations()->create([
-                'status' => ConversationStatus::Pending,
-                'source' => 'whatsapp',
-                'started_at' => now(),
-                'last_message_at' => now(),
-            ]);
-
-            $this->assignments->take($operator, $conversation);
+            if ($conversation) {
+                $this->assignments->startPeriod($conversation, $operator, $operator);
+                $conversation->update(['last_message_at' => now()]);
+                ConversationUpdated::dispatch($conversation->id);
+            } else {
+                $conversation = $contact->conversations()->create([
+                    'status' => ConversationStatus::Pending,
+                    'source' => 'whatsapp',
+                    'started_at' => now(),
+                    'last_message_at' => now(),
+                ]);
+                $this->assignments->take($operator, $conversation);
+            }
             $this->sender->queueOutboundTemplate($conversation, $template->name, $template->language, $operator->id);
 
             return $conversation->refresh();

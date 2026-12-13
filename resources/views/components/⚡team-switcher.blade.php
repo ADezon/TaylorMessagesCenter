@@ -82,7 +82,7 @@ new class extends Component {
     <flux:dropdown position="bottom" align="start">
         <flux:button variant="ghost" class="group w-full justify-start in-data-flux-sidebar-collapsed-desktop:justify-center" data-test="team-switcher-trigger">
             <flux:icon name="users" class="hidden size-4 in-data-flux-sidebar-collapsed-desktop:block" />
-            <span class="truncate font-semibold in-data-flux-sidebar-collapsed-desktop:hidden">{{ $this->currentTeam()['name'] ?? __('Select team') }}</span>
+            <span class="truncate font-semibold in-data-flux-sidebar-collapsed-desktop:sr-only">{{ $this->currentTeam()['name'] ?? __('Select team') }}</span>
             <flux:icon
                 name="chevrons-up-down"
                 variant="micro"

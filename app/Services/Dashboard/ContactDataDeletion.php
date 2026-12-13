@@ -106,9 +106,10 @@ class ContactDataDeletion
                 'operator_id' => null, 'reopening_for_message_id' => null,
                 'received_at' => null, 'sent_at' => null, 'delivered_at' => null, 'read_at' => null, 'failed_at' => null,
             ]),
+            'Periodos de conversación' => ['deleted' => DB::table('conversation_periods')->whereIntegerInRaw('conversation_id', $conversationIds)->delete(), 'anonymized' => 0],
             'Conversaciones' => $this->deleteOrAnonymize(DB::table('conversations')->whereIntegerInRaw('id', $conversationIds), [
                 'status' => ConversationStatus::Closed, 'assigned_operator_id' => null, 'closed_by' => null,
-                'source' => null, 'manual_language' => null, 'detected_language' => null, 'detected_language_source' => null,
+                'title' => null, 'source' => null, 'manual_language' => null, 'detected_language' => null, 'detected_language_source' => null,
                 'started_at' => null, 'assigned_at' => null, 'first_response_at' => null, 'last_message_at' => null,
                 'closed_at' => null, 'reopened_at' => null, 'busy_auto_reply_sent_at' => null, 'out_of_hours_auto_reply_sent_at' => null,
             ]),

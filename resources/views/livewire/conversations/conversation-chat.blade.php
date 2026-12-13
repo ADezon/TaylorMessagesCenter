@@ -1,5 +1,14 @@
 <div class="relative flex min-h-0 min-w-0 flex-1" x-data="{ contactOpen: false }" wire:poll.20s>
-    <section class="flex min-w-0 flex-1 flex-col" aria-label="Conversación">
+    <section class="relative flex min-w-0 flex-1 flex-col" aria-label="Conversación"
+        x-data="chatAttachmentDropZone"
+        x-on:dragenter="enterFileDropZone($event)"
+        x-on:dragleave="leaveFileDropZone()"
+        x-on:dragover="allowFileDrop($event)"
+        x-on:drop="dropAttachment($event)">
+        <div x-show="fileDragDepth > 0 && attachmentButton" x-cloak aria-hidden="true"
+            class="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-50/90 p-3 text-center text-sm font-medium text-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-100">
+            Suelta el archivo para adjuntarlo
+        </div>
         <header class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-3 dark:border-zinc-800 dark:bg-zinc-900 sm:px-4">
             <div class="flex min-w-0 flex-1 items-center gap-2.5">
                 <button type="button" wire:click="$dispatch('chat-back')" aria-label="Volver a la bandeja"
@@ -10,9 +19,12 @@
                     <flux:icon.user class="size-4" />
                 </span>
                 <div class="min-w-0">
-                    <h2 class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                        {{ $conversation->contact?->display_name ?: ($conversation->contact?->profile_name ?: $conversation->contact?->phone_number) }}
-                    </h2>
+                    <div class="flex items-center gap-1">
+                        <h2 title="{{ $conversation->displayTitle() }}" class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ $conversation->displayTitle() }}</h2>
+                        @can('editTitle', $conversation)
+                            <flux:button size="xs" variant="ghost" icon="pencil-square" wire:click="editTitle" aria-label="Editar título de la conversación" />
+                        @endcan
+                    </div>
                     <p class="truncate text-xs text-zinc-500 dark:text-zinc-400">
                         {{ $conversation->contact?->phone_number }} · {{ $conversation->status->label() }}
                         @if ($language = $conversation->language())
@@ -43,9 +55,21 @@
             </div>
         </header>
 
-        @error('reopenClosed')
-            <p class="px-3 py-2 text-sm text-red-600 dark:text-red-400 sm:px-4" role="alert">{{ $message }}</p>
-        @enderror
+        @can('editTitle', $conversation)
+            @if ($titleDraft !== null)
+                <form wire:submit="saveTitle" wire:key="edit-title-{{ $conversation->id }}"
+                    x-on:keydown.escape.prevent="$wire.set('titleDraft', null)"
+                    class="space-y-2 border-b border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+                    <flux:input wire:model="titleDraft" label="Título interno" maxlength="100" placeholder="Interesado en el piso de Sitges"
+                        x-init="$nextTick(() => $el.focus())" />
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="me-auto text-xs text-zinc-500 dark:text-zinc-400">Déjalo en blanco para quitar el título.</span>
+                        <flux:button size="sm" wire:click="$set('titleDraft', null)">Cancelar</flux:button>
+                        <flux:button type="submit" size="sm" variant="primary">Guardar</flux:button>
+                    </div>
+                </form>
+            @endif
+        @endcan
 
         <div
             class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5"
@@ -70,7 +94,13 @@
                 $previousDay = null;
             @endphp
 
-            @forelse ($messages as $message)
+            @forelse ($timeline as $message)
+                @if (is_array($message))
+                    <p wire:key="period-{{ $message['key'] }}" class="text-center text-xs text-zinc-500 dark:text-zinc-400">
+                        {{ $message['label'] }} · {{ $message['at']->setTimezone($chatTimezone)->format('d/m/Y H:i') }}
+                    </p>
+                    @continue
+                @endif
                 @php
                     $messageTime = $message->created_at->setTimezone($chatTimezone);
                     $messageDay = $messageTime->toDateString();
@@ -265,18 +295,5 @@
                 @endcan
             </div>
         </div>
-
-        @if ($recentConversations->isNotEmpty())
-            <div class="space-y-2">
-                <h3 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Conversaciones recientes</h3>
-                @foreach ($recentConversations as $recent)
-                    <a href="{{ route('conversations.show', $recent) }}" wire:navigate wire:key="recent-chat-{{ $recent->id }}"
-                        class="flex flex-wrap justify-between gap-1 rounded-lg border border-zinc-200 px-2.5 py-2 text-xs text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800">
-                        <span>{{ $recent->status->label() }}</span>
-                        <span class="text-zinc-500 dark:text-zinc-400">{{ $recent->last_message_at?->format('d/m/Y') ?? '—' }}</span>
-                    </a>
-                @endforeach
-            </div>
-        @endif
     </aside>
 </div>

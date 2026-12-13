@@ -16,7 +16,7 @@
             </div>
 
             @if ($chatUnavailable)
-                <flux:text>Ya hay una conversación abierta con este contacto. No tienes acceso a ella.</flux:text>
+                <flux:text>Ya hay una conversación con este contacto. No tienes acceso a ella.</flux:text>
             @else
                 <flux:text>El primer mensaje debe enviarse con una plantilla aprobada en Meta.</flux:text>
                 <x-conversation-template-form :templates="$templates" />

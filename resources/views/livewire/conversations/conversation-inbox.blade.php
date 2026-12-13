@@ -1,8 +1,8 @@
-<div class="flex h-[calc(100dvh-3.5rem)] min-w-0 overflow-hidden bg-zinc-50 dark:bg-zinc-950 lg:h-dvh">
+<div wire:poll.20s class="flex h-[calc(100dvh-3.5rem)] min-w-0 overflow-hidden bg-zinc-50 dark:bg-zinc-950 lg:h-dvh">
     <section
         aria-label="Bandeja de conversaciones"
         @class([
-            'min-h-0 flex-col border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex md:w-72 md:shrink-0 md:border-e 2xl:w-80',
+            'min-h-0 flex-col border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex md:w-72 md:shrink-0 md:border-e lg:w-[clamp(18rem,calc(100%_-_28rem),27.5rem)] 2xl:w-[29.5rem]',
             'hidden' => $selectedConversation,
             'flex w-full' => ! $selectedConversation,
         ])
@@ -19,6 +19,9 @@
                     if ($this->canViewOutOfHours) {
                         $tabs['out_of_hours'] = ['Fuera de horario', $this->outOfHoursCount, 'bg-violet-500/15 text-violet-700 dark:text-violet-300'];
                     }
+                    if ($this->canViewInProgress) {
+                        $tabs['in_progress'] = ['En curso', null, null];
+                    }
                     $tabs['closed'] = ['Cerradas', null, null];
                 @endphp
                 @foreach ($tabs as $tab => [$label, $count, $color])
@@ -30,6 +33,7 @@
                         @if ($tab === 'out_of_hours') aria-label="Fuera de horario ({{ $count }})" @endif
                         @class([
                             'flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 py-1.5 text-xs font-medium transition',
+                            'col-span-2' => $tab === 'closed' && $this->canViewInProgress,
                             'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-white' => $filter === $tab,
                             'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100' => $filter !== $tab,
                         ])
@@ -44,7 +48,7 @@
 
             <div class="flex items-center gap-2">
                 <label class="relative min-w-0 flex-1">
-                    <span class="sr-only">Buscar nombre, teléfono o mensaje</span>
+                    <span class="sr-only">Buscar nombre, título, teléfono o mensaje</span>
                     <flux:icon.magnifying-glass class="pointer-events-none absolute start-2.5 top-2.5 size-4 text-zinc-500" />
                     <input type="search" wire:model.live.debounce.300ms="search" maxlength="150" placeholder="Buscar conversaciones…"
                         class="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2 pe-2 ps-8 text-xs text-zinc-900 placeholder:text-zinc-500 focus:border-blue-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">
@@ -83,7 +87,10 @@
                                 {{ mb_strtoupper(\Illuminate\Support\Str::of($name ?? '?')->trim()->explode(' ')->filter()->take(2)->map(fn ($part) => mb_substr($part, 0, 1))->implode('')) }}
                             </span>
                             <div class="min-w-0 flex-1">
-                                <p class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ $name ?? 'Contacto' }}</p>
+                                <p title="{{ $conversation->displayTitle() }}" class="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{{ $conversation->displayTitle() }}</p>
+                                @if ($filter === 'in_progress')
+                                    <p class="truncate text-xs text-zinc-500 dark:text-zinc-400">{{ $conversation->assignedOperator?->name }}</p>
+                                @endif
                                 <p @class([
                                     'truncate text-xs',
                                     'font-medium text-zinc-800 dark:text-zinc-200' => $unread,

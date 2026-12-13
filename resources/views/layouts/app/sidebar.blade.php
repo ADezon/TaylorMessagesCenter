@@ -5,10 +5,11 @@
     </head>
     <body class="min-h-screen bg-white dark:bg-zinc-800">
         <div hidden data-operator-presence="{{ route('operator-presence', absolute: false) }}" data-csrf="{{ csrf_token() }}"></div>
-        <flux:sidebar sticky collapsible="mobile" class="border-e border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900">
+        <flux:sidebar sticky collapsible class="border-e border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900">
             <flux:sidebar.header>
-                <x-app-logo :sidebar="true" href="{{ route('dashboard') }}" wire:navigate />
-                <flux:sidebar.collapse class="lg:hidden" />
+                <x-app-logo :sidebar="true" href="{{ route('dashboard') }}" class="in-data-flux-sidebar-collapsed-desktop:hidden" wire:navigate />
+                <flux:sidebar.toggle icon="chevron-double-left" icon:class="in-data-flux-sidebar-collapsed-desktop:rotate-180"
+                    :aria-label="__('Abrir o cerrar menú lateral')" :title="__('Abrir o cerrar menú lateral')" />
             </flux:sidebar.header>
 
             @if (auth()->user()?->isAdmin())
@@ -16,34 +17,33 @@
             @endif
 
             <flux:sidebar.nav>
-                <flux:sidebar.group :heading="__('Platform')" class="grid">
-                    <flux:sidebar.item icon="home" :href="route('dashboard')" :current="request()->routeIs('dashboard')" wire:navigate>
-                        {{ __('Dashboard') }}
-                    </flux:sidebar.item>
-                    <flux:sidebar.item icon="chat-bubble-left-right" :href="route('conversations.index')" :current="request()->routeIs('conversations.*')" wire:navigate>
-                        {{ __('Bandeja') }}
-                    </flux:sidebar.item>
-                </flux:sidebar.group>
-
-                <hr class="mx-2 border-zinc-200 dark:border-zinc-700 pv-2" />
-
-                <flux:sidebar.group class="grid">
-                    <flux:sidebar.item icon="users" :href="route('contacts.index')" :current="request()->routeIs('contacts.*')" wire:navigate>
-                        {{ __('Contactos') }}
-                    </flux:sidebar.item>
-                    <flux:sidebar.item icon="tag" :href="route('tags.index')" :current="request()->routeIs('tags.*')" wire:navigate>
-                        {{ __('Tags') }}
-                    </flux:sidebar.item>
-                </flux:sidebar.group>
+                <div class="truncate px-3 py-2 text-sm leading-none font-medium text-zinc-400 in-data-flux-sidebar-collapsed-desktop:hidden">
+                    {{ __('Platform') }}
+                </div>
+                <flux:sidebar.item icon="home" :href="route('dashboard')" :current="request()->routeIs('dashboard')" :aria-label="__('Dashboard')" wire:navigate>
+                    {{ __('Dashboard') }}
+                </flux:sidebar.item>
+                <flux:sidebar.item icon="chat-bubble-left-right" :href="route('conversations.index')" :current="request()->routeIs('conversations.*')" :aria-label="__('Bandeja')" wire:navigate>
+                    {{ __('Bandeja') }}
+                </flux:sidebar.item>
 
                 <hr class="mx-2 border-zinc-200 dark:border-zinc-700" />
 
-                <flux:sidebar.group class="grid">
-                    @if (auth()->user()?->isAdmin() || auth()->user()?->isSupervisor())
-                        <flux:sidebar.item icon="cog-6-tooth" :href="route('settings.index')" :current="request()->routeIs('settings.index')" wire:navigate>
-                            {{ __('Configuración') }}
-                        </flux:sidebar.item>
+                <flux:sidebar.item icon="identification" :href="route('contacts.index')" :current="request()->routeIs('contacts.*')" :aria-label="__('Contactos')" wire:navigate>
+                    {{ __('Contactos') }}
+                </flux:sidebar.item>
+                <flux:sidebar.item icon="tag" :href="route('tags.index')" :current="request()->routeIs('tags.*')" :aria-label="__('Tags')" wire:navigate>
+                    {{ __('Tags') }}
+                </flux:sidebar.item>
 
+                @if (auth()->user()?->isAdmin() || auth()->user()?->isSupervisor())
+                    <hr class="mx-2 border-zinc-200 dark:border-zinc-700" />
+
+                    <flux:sidebar.item icon="cog-6-tooth" :href="route('settings.index')" :current="request()->routeIs('settings.index')" :aria-label="__('Configuración')" wire:navigate>
+                        {{ __('Configuración') }}
+                    </flux:sidebar.item>
+
+                    <div class="in-data-flux-sidebar-collapsed-desktop:hidden">
                         <flux:sidebar.group
                             :heading="__('Templates META')"
                             icon="document-text"
@@ -59,30 +59,46 @@
                                 <span class="block whitespace-normal">{{ __('Templates de reinicio de conversación') }}</span>
                             </flux:sidebar.item>
                         </flux:sidebar.group>
+                    </div>
 
-                        <flux:sidebar.item icon="users" :href="route('users.index')" :current="request()->routeIs('users.*')" wire:navigate>
-                            {{ __('Usuarios') }}
+                    <div class="hidden in-data-flux-sidebar-collapsed-desktop:block">
+                        <flux:sidebar.item icon="document-plus" :href="route('settings.conversation-starter-templates')"
+                            :current="request()->routeIs('settings.conversation-starter-templates')" :aria-label="__('Templates de inicio de conversación')" wire:navigate>
+                            {{ __('Templates de inicio de conversación') }}
                         </flux:sidebar.item>
-                        <flux:sidebar.item icon="shield-check" :href="route('data-deletion.index')" :current="request()->routeIs('data-deletion.*')">
-                            Data deletion GDPR
+                        <flux:sidebar.item icon="arrow-path" :href="route('settings.conversation-reopening-templates')"
+                            :current="request()->routeIs('settings.conversation-reopening-templates')" :aria-label="__('Templates de reinicio de conversación')" wire:navigate>
+                            {{ __('Templates de reinicio de conversación') }}
                         </flux:sidebar.item>
-                    @endif
-                    @if (auth()->user()?->isAdmin())
-                        <flux:sidebar.item icon="clipboard-document-list" :href="route('logs.index')" :current="request()->routeIs('logs.index')" wire:navigate>
-                            {{ __('Logs') }}
-                        </flux:sidebar.item>
-                    @endif
-                </flux:sidebar.group>
+                    </div>
+
+                    <flux:sidebar.item icon="user" :href="route('users.index')" :current="request()->routeIs('users.*')" :aria-label="__('Usuarios')" wire:navigate>
+                        {{ __('Usuarios') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="shield-check" :href="route('data-deletion.index')" :current="request()->routeIs('data-deletion.*')" aria-label="Data deletion GDPR">
+                        Data deletion GDPR
+                    </flux:sidebar.item>
+                @endif
+                @if (auth()->user()?->isAdmin())
+                    <flux:sidebar.item icon="clipboard-document-list" :href="route('logs.index')" :current="request()->routeIs('logs.index')" :aria-label="__('Logs')" wire:navigate>
+                        {{ __('Logs') }}
+                    </flux:sidebar.item>
+                @endif
             </flux:sidebar.nav>
 
             <flux:spacer />
 
-            <div class="px-2 py-2" data-desktop-notifications="{{ route('conversations.desktop-notifications', absolute: false) }}"
+            <div class="px-2 py-2 in-data-flux-sidebar-collapsed-desktop:px-0" data-desktop-notifications="{{ route('conversations.desktop-notifications', absolute: false) }}"
                 data-inbox-url="{{ route('conversations.index', absolute: false) }}" data-notification-user="{{ auth()->id() }}">
-                <flux:button type="button" size="sm" variant="ghost" icon="bell" aria-pressed="false" disabled>
-                    Notificaciones de escritorio
+                <flux:button type="button" size="sm" variant="ghost" icon="bell" aria-pressed="false" disabled
+                    title="Notificaciones de escritorio" class="in-data-flux-sidebar-collapsed-desktop:w-10">
+                    <span class="in-data-flux-sidebar-collapsed-desktop:sr-only">Notificaciones de escritorio</span>
                 </flux:button>
-                <p class="px-2 text-xs text-zinc-500 dark:text-zinc-400" role="status"></p>
+                <div class="flex flex-wrap items-center gap-x-2 px-2 text-xs in-data-flux-sidebar-collapsed-desktop:sr-only">
+                    <p class="text-zinc-500 dark:text-zinc-400" role="status"></p>
+                    <button type="button" hidden data-test-notification aria-label="Probar notificación de escritorio"
+                        class="font-medium text-blue-700 hover:underline dark:text-blue-300">Probar</button>
+                </div>
             </div>
 
             <x-desktop-user-menu class="hidden lg:block" :name="auth()->user()->name" />
