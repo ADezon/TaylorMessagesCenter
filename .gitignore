@@ -18,6 +18,10 @@
 # Public directory (project-specific)
 /public/*
 !/public/favicon-taylor-wimpey.ico
+!/public/index.php
+!/public/.htaccess
+!/public/logo_TW_dark.png
+!/public/logo_TW_light.png
 
 # Editors
 /.cursor/
