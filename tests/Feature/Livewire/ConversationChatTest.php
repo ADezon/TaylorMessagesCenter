@@ -18,6 +18,7 @@ use App\Models\Setting;
 use App\Models\Tag;
 use App\Models\User;
 use App\Services\Conversations\ConversationAssignmentService;
+use App\Services\Messages\MessageService;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -386,6 +387,30 @@ test('assigned operator can download an attachment from the chat', function () {
         ->assertOk()
         ->assertSee('plano.pdf')
         ->assertSee(route('attachments.show', $attachment));
+});
+
+test('a sent PDF stays visible after delivery, read receipts and reopening the chat', function () {
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $admin = User::factory()->withRole(UserRole::Admin)->create();
+    $conversation = Conversation::factory()->active()->for($operator, 'assignedOperator')->create();
+    $chat = Livewire::actingAs($operator)->test(ConversationChat::class, ['conversation' => $conversation]);
+    $message = Message::factory()->outbound()->for($conversation)->create([
+        'operator_id' => $operator->id, 'contact_id' => $conversation->contact_id,
+        'type' => MessageType::Document, 'body' => null, 'whatsapp_media_id' => 'media-123',
+    ]);
+    $attachment = Attachment::factory()->for($message)->create([
+        'original_filename' => 'contrato.pdf', 'mime_type' => 'application/pdf',
+    ]);
+    $preview = route('attachments.show', ['attachment' => $attachment, 'preview' => 1]);
+
+    $chat->dispatch('message-sent')->assertSee('contrato.pdf')->assertSee('PDF')->assertSee($preview);
+    foreach (['delivered', 'read'] as $status) {
+        app(MessageService::class)->updateStatus($message->whatsapp_message_id, $status);
+        $chat->call('$refresh')->assertSee($preview)->assertSee('contrato.pdf');
+    }
+
+    Livewire::actingAs($admin)->test(ConversationChat::class, ['conversation' => $conversation->fresh()])
+        ->assertSee($preview)->assertSee(route('attachments.show', $attachment))->assertSee('Ver archivo');
 });
 
 test('the chat shows the state of a missing attachment even when the message has a caption', function (?string $errorCode, string $label): void {

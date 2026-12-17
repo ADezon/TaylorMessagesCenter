@@ -138,13 +138,55 @@
                         @if ($message->body)
                             <p class="whitespace-pre-wrap wrap-break-word">{{ $message->body }}</p>
                         @endif
-                        @if ($message->attachment)
-                            @can('view', $message->attachment)
-                                <a href="{{ route('attachments.show', $message->attachment) }}" class="inline-flex max-w-full items-center gap-1.5 text-xs underline underline-offset-2">
-                                    <flux:icon.paper-clip class="size-4 shrink-0" />
-                                    <span class="truncate">{{ $message->attachment->original_filename ?: __('Descargar adjunto') }}</span>
-                                </a>
+                        @if ($attachment = $message->attachment)
+                            @can('view', $attachment)
+                                @php
+                                    $preview = $attachment->canPreview();
+                                    $filename = $attachment->original_filename ?: __('Adjunto');
+                                    $format = $attachment->formatLabel();
+                                    $downloadUrl = route('attachments.show', $attachment);
+                                @endphp
+                                <div wire:key="chat-attachment-{{ $attachment->id }}"
+                                    @class([
+                                        'flex min-w-0 items-center gap-1 rounded-lg p-1',
+                                        'mt-2' => filled($message->body),
+                                        'bg-black/15' => $outbound,
+                                        'bg-zinc-100 dark:bg-zinc-800' => ! $outbound,
+                                    ])>
+                                    <a href="{{ $preview ? route('attachments.show', ['attachment' => $attachment, 'preview' => 1]) : $downloadUrl }}"
+                                        @if ($preview) target="_blank" rel="noopener noreferrer" @endif
+                                        title="{{ $filename }}"
+                                        class="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:underline focus-visible:outline-2">
+                                        <span @class([
+                                            'flex shrink-0 flex-col items-center rounded-md px-1.5 py-1 text-[10px] leading-tight font-bold',
+                                            'bg-red-50 text-red-700' => $format === 'PDF',
+                                            'bg-violet-50 text-violet-700' => $format === 'IMG',
+                                            'bg-blue-50 text-blue-800' => ! in_array($format, ['PDF', 'IMG'], true),
+                                        ])>
+                                            @if ($format === 'IMG')
+                                                <flux:icon.photo class="size-4" />
+                                            @elseif ($format === 'AUDIO' || $format === 'VIDEO')
+                                                <flux:icon.play-circle class="size-4" />
+                                            @else
+                                                <flux:icon.document-text class="size-4" />
+                                            @endif
+                                            {{ $format }}
+                                        </span>
+                                        <span class="min-w-0">
+                                            <span class="block truncate text-sm font-medium">{{ $filename }}</span>
+                                            <span class="block text-xs opacity-90">{{ $preview ? 'Ver archivo' : 'Descargar' }}</span>
+                                        </span>
+                                    </a>
+                                    @if ($preview)
+                                        <a href="{{ $downloadUrl }}" title="Descargar" aria-label="Descargar {{ $filename }}"
+                                            class="shrink-0 rounded-md p-2 hover:bg-black/10 focus-visible:outline-2">
+                                            <flux:icon.arrow-down-tray class="size-4" />
+                                        </a>
+                                    @endif
+                                </div>
                             @endcan
+                        @elseif ($message->whatsapp_media_id !== null && $outbound)
+                            <p class="text-xs opacity-75">Adjunto no disponible</p>
                         @elseif ($message->whatsapp_media_id !== null)
                             <p class="text-xs opacity-75">
                                 {{ $message->error_code === \App\Models\Message::MEDIA_DOWNLOAD_FAILED

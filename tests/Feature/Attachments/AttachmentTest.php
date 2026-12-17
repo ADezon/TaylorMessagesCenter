@@ -120,3 +120,26 @@ test('admin can view any attachment', function () {
 
     $response->assertOk();
 });
+
+test('the assigned operator can preview the stored PDF while other operators are denied', function () {
+    Storage::fake('local');
+    $operator = User::factory()->withRole(UserRole::Operator)->create();
+    $other = User::factory()->withRole(UserRole::Operator)->create();
+    $conversation = Conversation::factory()->for($operator, 'assignedOperator')->create();
+    $message = Message::factory()->outbound()->for($conversation)->create(['operator_id' => $operator->id]);
+    $attachment = Attachment::factory()->for($message)->create([
+        'original_filename' => 'plano.pdf', 'mime_type' => 'application/pdf', 'path' => 'whatsapp/outbound/uuid',
+    ]);
+    $content = "%PDF-1.7\n";
+    Storage::disk('local')->put($attachment->path, $content);
+    $preview = route('attachments.show', ['attachment' => $attachment, 'preview' => 1]);
+
+    $this->actingAs($operator)->get($preview)->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertHeader('Content-Disposition', 'inline; filename=plano.pdf')
+        ->assertStreamedContent($content);
+    $this->actingAs($other)->get($preview)->assertForbidden();
+
+    Storage::disk('local')->put($attachment->path, '<html>Invalid PDF</html>');
+    $this->actingAs($operator)->get($preview)->assertDownload('plano.pdf');
+});
